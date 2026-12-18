@@ -18,7 +18,9 @@ import test from "node:test";
 import {
   BackupFilesystemError,
   executeFilesystemBackup,
+  formatResticBackupExit,
   parseBackupFilesystemPayload,
+  resticSourceErrorCategory,
   sweepStaleStorageConfigs,
   vanishedSourceEntriesTolerated,
   writeTemporaryRcloneConfig,
@@ -2552,6 +2554,11 @@ for (const scenario of <CapturedScenario[]>[
             assert.ok(error instanceof BackupFilesystemError);
             assert.equal(error.stage, "restic-backup");
             assert.equal(error.code, scenario.code);
+            assert.equal(
+              error.resticExit?.exitCode,
+              scenario.signal ? null : scenario.exit,
+            );
+            assert.equal(error.resticExit?.signal, scenario.signal ?? null);
             const text = JSON.stringify(error);
             for (const leaked of [
               "example.internal",
@@ -2900,10 +2907,322 @@ linuxExecutionTest(
         (error: unknown) =>
           error instanceof BackupFilesystemError &&
           error.code === "cancelled" &&
-          error.stage === "restic-backup",
+          error.stage === "restic-backup" &&
+          error.resticExit === undefined,
       );
       assert.ok(strictChecks >= 1, "stage boundaries still use the strict check");
       assert.equal(uploadChecks, 1, "the running upload polls only the upload check");
+    } finally {
+      await rm(fixture.root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("Restic source errors are categorized only by the errno text that ends the message", () => {
+  const record = (message: unknown, during: unknown) =>
+    JSON.stringify({
+      message_type: "error",
+      error: { message },
+      during,
+      item: "/srv/example-app/a",
+    });
+  for (const [message, category] of [
+    ["open /srv/example-app/a: permission denied", "EACCES"],
+    ["lchown /srv/example-app/a: operation not permitted", "EPERM"],
+    ["lstat /srv/example-app/a: no such file or directory", "ENOENT"],
+    [
+      "failed to save /srv/example-app/a: read /srv/example-app/a: input/output error",
+      "EIO",
+    ],
+    [
+      "failed to save /srv/example-app/a: read /srv/example-app/a: stale NFS file handle",
+      "ESTALE",
+    ],
+    ["read /srv/example-app/a: stale file handle", "ESTALE"],
+    ["read /srv/example-app/a: connection timed out", "ETIMEDOUT"],
+    ["open /srv/example-app/a/b: not a directory", "ENOTDIR"],
+    ["open /srv/example-app/a: too many levels of symbolic links", "ELOOP"],
+    ["read /srv/example-app/a: connection reset by peer", "OTHER"],
+    // A file name that looks like an error never picks the category.
+    [
+      "read /srv/example-app/permission denied/a: input/output error",
+      "EIO",
+    ],
+    ["open /srv/example-app/no such file or directory.txt: bad", "OTHER"],
+  ] as const) {
+    assert.equal(
+      resticSourceErrorCategory(record(message, "archival")),
+      category,
+      message,
+    );
+  }
+  assert.equal(
+    resticSourceErrorCategory(record("open /srv/x: permission denied", "scan")),
+    "EACCES",
+  );
+  assert.equal(
+    resticSourceErrorCategory(
+      '{"message_type":"error","error":{},"during":"archival","item":"/srv/x"}',
+    ),
+    "OTHER",
+  );
+  for (const line of [
+    record("open /srv/x: permission denied", "restore"),
+    '{"message_type":"error","error":{"message":"open /srv/x: permission denied"}}',
+    '{"message_type":"status","files_done":1}',
+    '{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}',
+    "Fatal: open /srv/x: permission denied",
+    '{"message_type":"error",',
+    '{"message_type":null}',
+    record("x".repeat(70_000) + ": permission denied", "archival"),
+  ])
+    assert.equal(resticSourceErrorCategory(line), undefined, line.slice(0, 60));
+});
+
+test("the journal detail names the exit, categories in a fixed order and the saved snapshot", () => {
+  assert.equal(
+    formatResticBackupExit({
+      exitCode: 3,
+      signal: null,
+      sourceErrors: { ESTALE: 1, EIO: 2 },
+      unrecordedSnapshot: "abcdef01",
+    }),
+    "resticExit=3 sourceErrors=EIO:2,ESTALE:1 unrecordedSnapshot=abcdef01",
+  );
+  assert.equal(
+    formatResticBackupExit({ exitCode: null, signal: "SIGKILL", sourceErrors: {} }),
+    "resticSignal=SIGKILL",
+  );
+  assert.equal(
+    formatResticBackupExit({
+      exitCode: null,
+      signal: null,
+      sourceErrors: { OTHER: 1, EACCES: 0 },
+    }),
+    "resticExit=unknown sourceErrors=OTHER:1",
+  );
+});
+
+const sourceErrorRecord = (
+  source: string,
+  relative: string,
+  errno: string,
+  during = "archival",
+) => ({
+  message_type: "error",
+  during,
+  item: path.join(source, relative),
+  error: {
+    message:
+      "failed to save " +
+      path.join(source, relative) +
+      ": read " +
+      path.join(source, relative) +
+      ": " +
+      errno,
+  },
+});
+
+/** No path, file name or Restic message text reaches the error the runtime logs. */
+function assertNoSourceDetail(error: BackupFilesystemError, source: string) {
+  const text = JSON.stringify(error) + formatResticBackupExit(error.resticExit!);
+  for (const leaked of [
+    source,
+    "nfs/",
+    "report.dat",
+    "ledger.dat",
+    "input/output",
+    "stale NFS",
+    "permission denied",
+  ])
+    assert.ok(!text.includes(leaked), leaked);
+}
+
+linuxExecutionTest(
+  "exit 3 with NFS read errors stays restic-backup-failed and keeps the exit, categories and saved snapshot for the journal",
+  async () => {
+    const fixture = await createExecutionFixture("");
+    try {
+      await writeFile(
+        path.join(fixture.binDir, "restic"),
+        resticWithRecords({
+          records: [
+            sourceErrorRecord(fixture.source, "nfs/report.dat", "input/output error"),
+            sourceErrorRecord(fixture.source, "nfs/ledger.dat", "stale NFS file handle"),
+          ],
+          status: 3,
+          filesProcessed: 1000,
+        }),
+      );
+      const input = executionInput(fixture);
+      await assert.rejects(
+        executeFilesystemBackup({
+          ...input,
+          payload: { ...input.payload, sourceDiagnosticsVersion: 1 },
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof BackupFilesystemError);
+          assert.equal(error.stage, "restic-backup");
+          assert.equal(error.code, "restic-backup-failed");
+          assert.equal(error.sourceDiagnostics, undefined);
+          assert.deepEqual(error.resticExit, {
+            exitCode: 3,
+            signal: null,
+            sourceErrors: { EIO: 1, ESTALE: 1 },
+            unrecordedSnapshot: "abcdef01",
+          });
+          assert.equal(
+            formatResticBackupExit(error.resticExit!),
+            "resticExit=3 sourceErrors=EIO:1,ESTALE:1 unrecordedSnapshot=abcdef01",
+          );
+          assertNoSourceDetail(error, fixture.source);
+          return true;
+        },
+      );
+    } finally {
+      await rm(fixture.root, { recursive: true, force: true });
+    }
+  },
+);
+
+linuxExecutionTest(
+  "exit 3 with permission-denied entries keeps its source code and diagnostics, plus the exit for the journal",
+  async () => {
+    const fixture = await createExecutionFixture("");
+    try {
+      await writeFile(
+        path.join(fixture.binDir, "restic"),
+        resticWithRecords({
+          records: [
+            sourceErrorRecord(fixture.source, "app/locked-dir", "permission denied", "scan"),
+            sourceErrorRecord(fixture.source, "app/unreadable.txt", "permission denied"),
+          ],
+          status: 3,
+          filesProcessed: 1000,
+        }),
+      );
+      const input = executionInput(fixture);
+      await assert.rejects(
+        executeFilesystemBackup({
+          ...input,
+          payload: { ...input.payload, sourceDiagnosticsVersion: 1 },
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof BackupFilesystemError);
+          assert.equal(error.code, "source-entry-inaccessible");
+          assert.equal(error.sourceDiagnostics?.problemCount, 2);
+          assert.deepEqual(error.resticExit, {
+            exitCode: 3,
+            signal: null,
+            sourceErrors: { EACCES: 2 },
+            unrecordedSnapshot: "abcdef01",
+          });
+          return true;
+        },
+      );
+    } finally {
+      await rm(fixture.root, { recursive: true, force: true });
+    }
+  },
+);
+
+linuxExecutionTest(
+  "a Restic killed by a signal before its summary is logged with the signal and no snapshot",
+  async () => {
+    const fixture = await createExecutionFixture("");
+    try {
+      await writeFile(
+        path.join(fixture.binDir, "restic"),
+        [
+          "#!/usr/bin/env node",
+          "const args = process.argv.slice(2);",
+          "if (args.includes('cat')) console.log(JSON.stringify({version:2,id:'c'.repeat(64)}));",
+          "if (args.includes('backup')) process.stderr.write(" +
+            JSON.stringify(
+              JSON.stringify(
+                sourceErrorRecord(fixture.source, "nfs/report.dat", "input/output error"),
+              ) + "\n",
+            ) +
+            ", () => process.kill(process.pid, 'SIGKILL'));",
+          "",
+        ].join("\n"),
+      );
+      await assert.rejects(
+        executeFilesystemBackup(executionInput(fixture)),
+        (error: unknown) => {
+          assert.ok(error instanceof BackupFilesystemError);
+          assert.equal(error.code, "restic-backup-failed");
+          assert.deepEqual(error.resticExit, {
+            exitCode: null,
+            signal: "SIGKILL",
+            sourceErrors: { EIO: 1 },
+          });
+          assert.equal(
+            formatResticBackupExit(error.resticExit!),
+            "resticSignal=SIGKILL sourceErrors=EIO:1",
+          );
+          assertNoSourceDetail(error, fixture.source);
+          return true;
+        },
+      );
+    } finally {
+      await rm(fixture.root, { recursive: true, force: true });
+    }
+  },
+);
+
+linuxExecutionTest(
+  "with the opt-in, refusing too many vanished entries names the snapshot Restic saved",
+  async () => {
+    const fixture = await createExecutionFixture("");
+    try {
+      await writeFile(
+        path.join(fixture.binDir, "restic"),
+        resticWithRecords({
+          records: Array.from({ length: 120 }, (_, index) =>
+            vanishedRecord(fixture.source, `ab/file-${index}`),
+          ),
+          status: 3,
+          filesProcessed: 1000,
+        }),
+      );
+      const input = executionInput(fixture);
+      await assert.rejects(
+        executeFilesystemBackup({
+          ...input,
+          payload: {
+            ...input.payload,
+            sourceDiagnosticsVersion: 1,
+            vanishedSourceEntriesVersion: 1,
+          },
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof BackupFilesystemError);
+          assert.equal(error.code, "source-missing");
+          assert.equal(error.sourceDiagnostics?.problemCount, 120);
+          assert.deepEqual(error.resticExit, {
+            exitCode: 3,
+            signal: null,
+            sourceErrors: { ENOENT: 120 },
+            unrecordedSnapshot: "abcdef01",
+          });
+          return true;
+        },
+      );
+    } finally {
+      await rm(fixture.root, { recursive: true, force: true });
+    }
+  },
+);
+
+linuxExecutionTest(
+  "a successful backup carries no Restic exit detail",
+  async () => {
+    const fixture = await createExecutionFixture("");
+    try {
+      const result = await executeFilesystemBackup(executionInput(fixture));
+      assert.equal(result.snapshotId, "abcdef0123456789");
+      assert.ok(!("resticExit" in result));
     } finally {
       await rm(fixture.root, { recursive: true, force: true });
     }

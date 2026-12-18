@@ -309,6 +309,9 @@ export class BackupFilesystemError extends Error {
     super(BACKUP_FAILURE_MESSAGES[code] || "Remote backup lifecycle failed.");
     this.name = "BackupFilesystemError";
   }
+
+  /** How `restic backup` ended, for the local journal only; never part of a completion. */
+  resticExit?: ResticBackupExit;
 }
 
 export function toBackupFilesystemError(
@@ -452,6 +455,13 @@ export type ProcessOptions = {
    * when Restic saved a snapshot (exit 0 or 3) and its only errors were source
    * entries, below the root, that vanished between scan and read. */
   tolerateVanishedSourceEntries?: boolean;
+  /**
+   * `restic backup` only: called once, just before a failed run rejects (a non-zero
+   * exit, a signal, the Agent's deadline or source errors), with the exit status and
+   * the closed categories of the source errors seen. Never on success, cancellation,
+   * a command-status failure or with `allowFailure`. For the local journal only.
+   */
+  onFailedExit?: (exit: Omit<ResticBackupExit, "unrecordedSnapshot">) => void;
   /**
    * Restore only: every complete stdout line, in order, decoded as UTF-8 across
    * chunk boundaries and without the bounded line buffer, for long JSON streams
@@ -1116,9 +1126,12 @@ export async function runProgram(
     // the root with a safe relative name (the root itself is never tolerated).
     let resticErrorRecords = 0;
     let intolerableMissingEntry = false;
+    const sourceErrors: ResticBackupExit["sourceErrors"] = {};
     const consumeSourceLine = (line: string) => {
       if (!options.source) return;
       if (isResticErrorRecord(line)) resticErrorRecords += 1;
+      const category = resticSourceErrorCategory(line);
+      if (category) sourceErrors[category] = (sourceErrors[category] ?? 0) + 1;
       const problem = sourceProblemFromRestic(
         line,
         options.source,
@@ -1260,13 +1273,24 @@ export async function runProgram(
       if (forceKill) clearTimeout(forceKill);
       reject(error);
     });
-    child.once("close", (code: number | null) => {
+    child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
       settled = true;
       clearInterval(cancellationTimer);
       if (deadline) clearTimeout(deadline);
       if (forceKill) clearTimeout(forceKill);
       consumeLine(stdoutBuffer);
       if (options.onStdoutLine && streamedLines) streamLine(streamedLines);
+      const reportFailedExit = () => {
+        try {
+          options.onFailedExit?.({
+            exitCode: code,
+            signal,
+            sourceErrors: { ...sourceErrors },
+          });
+        } catch {
+          /* Best-effort journal detail cannot change how the run failed. */
+        }
+      };
       void eventChain.then(
         () => {
           if (statusFailure) return reject(statusFailure);
@@ -1275,6 +1299,8 @@ export async function runProgram(
           // The Agent's own deadline (for example a source read hung on an NFS hard
           // mount) is never a storage failure, for S3 as for SFTP.
           if (timedOut) {
+            consumeSourceLine(stderrBuffer);
+            reportFailedExit();
             const reason = options.classifyRepositoryFailure
               ? repositoryDiagnostic(code, diagnostics)
               : undefined;
@@ -1298,6 +1324,7 @@ export async function runProgram(
             !options.allowFailure &&
             !vanishedOnly
           ) {
+            reportFailedExit();
             // A fatal S3 storage failure (exit 1 with a backend final error) is why the
             // backup stopped, even when source files were also unreadable. The server
             // accepts per-file source diagnostics only with a source failure code.
@@ -1563,6 +1590,121 @@ export function isResticErrorRecord(line: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Closed categories of the Restic per-entry source errors (`during` `scan` or
+ * `archival`). They only describe a failed backup in the local journal: the server
+ * still receives only the existing failure codes and `sourceDiagnostics`.
+ */
+export type ResticSourceErrorCategory =
+  | "EACCES"
+  | "EPERM"
+  | "ENOENT"
+  | "EIO"
+  | "ESTALE"
+  | "ETIMEDOUT"
+  | "ENOTDIR"
+  | "ELOOP"
+  | "OTHER";
+
+/** Go's Linux errno texts, which end Restic's `error.message` (`open /x: permission denied`). */
+const RESTIC_SOURCE_ERROR_TEXTS: readonly [ResticSourceErrorCategory, RegExp][] =
+  [
+    ["EACCES", /permission denied$/i],
+    ["EPERM", /operation not permitted$/i],
+    ["ENOENT", /no such file or directory$/i],
+    ["EIO", /input\/output error$/i],
+    ["ESTALE", /stale (?:NFS )?file handle$/i],
+    ["ETIMEDOUT", /connection timed out$/i],
+    ["ENOTDIR", /not a directory$/i],
+    ["ELOOP", /too many levels of symbolic links$/i],
+  ];
+const RESTIC_SOURCE_ERROR_ORDER: readonly ResticSourceErrorCategory[] = [
+  ...RESTIC_SOURCE_ERROR_TEXTS.map(([category]) => category),
+  "OTHER",
+];
+
+/**
+ * The category of one Restic JSON source error record, or undefined for any other
+ * line. Only the errno text that ends the message counts, so a file name that
+ * looks like an error never picks the category; anything else is `OTHER`.
+ */
+export function resticSourceErrorCategory(
+  line: string,
+): ResticSourceErrorCategory | undefined {
+  if (line.length > 65536 || !line.includes('"message_type"')) return;
+  try {
+    const record = JSON.parse(line) as {
+      message_type?: unknown;
+      during?: unknown;
+      error?: { message?: unknown } | null;
+    } | null;
+    if (
+      record?.message_type !== "error" ||
+      (record.during !== "scan" && record.during !== "archival")
+    )
+      return;
+    const message =
+      typeof record.error?.message === "string"
+        ? record.error.message.trimEnd()
+        : "";
+    return (
+      RESTIC_SOURCE_ERROR_TEXTS.find(([, text]) => text.test(message))?.[0] ??
+      "OTHER"
+    );
+  } catch {
+    return;
+  }
+}
+
+/**
+ * How `restic backup` ended when the backup failed. Local journal only: it is never
+ * sent to the server and holds no path, file name or provider text.
+ */
+export type ResticBackupExit = {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  sourceErrors: Partial<Record<ResticSourceErrorCategory, number>>;
+  /**
+   * Restic printed its summary, so it had saved this snapshot (short ID) before the
+   * backup failed, as with exit 3. The snapshot is in the repository but is not
+   * recorded as a backup.
+   */
+  unrecordedSnapshot?: string;
+};
+
+/** `resticExit=3 sourceErrors=EIO:1,ESTALE:1 unrecordedSnapshot=0123abcd` */
+export function formatResticBackupExit(exit: ResticBackupExit): string {
+  const parts = [
+    exit.signal
+      ? `resticSignal=${exit.signal}`
+      : `resticExit=${exit.exitCode ?? "unknown"}`,
+  ];
+  const errors = RESTIC_SOURCE_ERROR_ORDER.filter(
+    (category) => (exit.sourceErrors[category] ?? 0) > 0,
+  ).map((category) => `${category}:${exit.sourceErrors[category]}`);
+  if (errors.length) parts.push(`sourceErrors=${errors.join(",")}`);
+  if (exit.unrecordedSnapshot)
+    parts.push(`unrecordedSnapshot=${exit.unrecordedSnapshot}`);
+  return parts.join(" ");
+}
+
+/** The failure, carrying how Restic ended and any snapshot it saved, for the journal. */
+function withResticBackupExit(
+  error: unknown,
+  exit: Omit<ResticBackupExit, "unrecordedSnapshot"> | undefined,
+  summary: ResticSummary | null,
+): unknown {
+  if (!exit) return error;
+  const failure = toBackupFilesystemError(error, "restic-backup");
+  failure.resticExit = {
+    ...exit,
+    ...(summary
+      ? { unrecordedSnapshot: summary.snapshot_id.slice(0, 8).toLowerCase() }
+      : {}),
+  };
+  return failure;
 }
 
 /** Only classify JSON source errors, not arbitrary storage/provider text. Raw output stays local in memory. */
@@ -2454,7 +2596,11 @@ export async function executeFilesystemBackup(input: {
     const tolerateVanished = payload.vanishedSourceEntriesVersion === 1;
     // An unmounted share leaves a different (or no) directory at the same path.
     const sourceDevice = tolerateVanished ? (await stat(source)).dev : undefined;
+    let failedExit: Omit<ResticBackupExit, "unrecordedSnapshot"> | undefined;
     const backupRun = await runProgram(restic, args, {
+      onFailedExit: (exit) => {
+        failedExit = exit;
+      },
       env,
       source,
       tolerateVanishedSourceEntries: tolerateVanished,
@@ -2483,6 +2629,8 @@ export async function executeFilesystemBackup(input: {
         lastProgress = Date.now();
         await input.onEvent(progress);
       },
+    }).catch((error: unknown) => {
+      throw withResticBackupExit(error, failedExit, summary);
     });
     if (!summary)
       throw new BackupFilesystemError(
@@ -2495,13 +2643,22 @@ export async function executeFilesystemBackup(input: {
     let sourceWarnings: SourceWarnings | undefined;
     const vanished = backupRun.vanishedSourceEntries;
     if (vanished) {
+      // Restic saved the snapshot; refusing it here leaves it unrecorded too.
       const sourceGone = () =>
-        new SourceAccessError(
-          "source-missing",
-          undefined,
-          undefined,
-          undefined,
-          vanished,
+        withResticBackupExit(
+          new SourceAccessError(
+            "source-missing",
+            undefined,
+            undefined,
+            undefined,
+            vanished,
+          ),
+          {
+            exitCode: backupRun.code,
+            signal: null,
+            sourceErrors: { ENOENT: vanished.problemCount },
+          },
+          completedSummary,
         );
       if (
         !vanishedSourceEntriesTolerated(
