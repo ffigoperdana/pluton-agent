@@ -21,11 +21,11 @@ The initial extraction preserved the 36 Agent TypeScript source files from the
 Pluton Server commit in `contracts/extraction-source.json`. Subsequent independent
 [HTTPS/enrollment changes](NETWORK_ENROLLMENT.md) use the explicit hash delta
 `contracts/standalone-source-v1.json`; original extraction hashes and server
-golden vectors remain unchanged. The current Agent advertises 0.9.0; original
+golden vectors remain unchanged. The current Agent advertises 0.9.1; original
 0.7.0 HMAC/exclusion vectors remain authoritative and the 0.8.0 S3 vectors are
 additive (see the S3 section below). 0.8.1 adds no capability and no vector (see
-the 0.8.1 section below); 0.9.0 adds the Agent host restore capability (see the
-last section).
+the 0.8.1 section below); 0.9.0 adds the Agent host restore capability, and 0.9.1
+only adds local journal detail (see the last two sections).
 The server need not import this repository to run its production backend.
 
 The [post-dump reliability port](POST_DUMP_BACKUP_RELIABILITY_PORT_REPORT.md)
@@ -190,3 +190,17 @@ names or selections and roots outside the host policy are refused. Operation,
 safety rules and failure codes: [HOST_RESTORE.md](HOST_RESTORE.md).
 
 Backup payloads 1 to 5, Source Access and the 0.7.0/0.8.0 vectors are unchanged.
+
+## Restic exit detail in the journal (Agent 0.9.1)
+
+Agent 0.9.1 changes no wire field, capability, payload or failure code. When
+`restic backup` fails, the local journal line `BACKUP_FILESYSTEM failed` also
+names Restic's exit status or signal, counts of the per-file source errors in
+closed errno categories and, when Restic had already saved a snapshot (exit 3),
+that snapshot's short ID; see [operations](OPERATIONS.md). No path, file name or
+Restic message text is logged or sent.
+
+A server with the 0.9.0 inventory schema accepts the 0.9.1 heartbeat. Only new
+installations pinned to 0.9.1 need a server that lists `0.9.1` among its supported
+install versions; existing Agents upgrade with the standalone upgrader as before.
+Rolling back to 0.9.0 only removes the extra journal detail.

@@ -6,6 +6,7 @@ import {
   BackupCancelledError,
   BackupFilesystemError,
   executeFilesystemBackup,
+  formatResticBackupExit,
   sweepStaleStorageConfigs,
 } from "./backupFilesystem.js";
 import {
@@ -397,6 +398,10 @@ async function runOnceWork(
         `[pluton-agent] BACKUP_FILESYSTEM failed stage=${backupFailure.stage} code=${backupFailure.code} reason=${backupFailure.message}` +
           (backupFailure.databaseId
             ? ` databaseId=${backupFailure.databaseId} engine=${backupFailure.engine}`
+            : "") +
+          // Exit status, source error categories and short snapshot ID only: no path.
+          (backupFailure.resticExit
+            ? ` ${formatResticBackupExit(backupFailure.resticExit)}`
             : ""),
       );
     }

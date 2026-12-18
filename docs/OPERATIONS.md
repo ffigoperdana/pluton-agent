@@ -275,6 +275,36 @@ Server-side recovery workers, Oracle MySQL Internal root operator, retained DB
 Delete/TTL, resource guards and S3/HCP replication are not moved into this Agent.
 No additional root recovery privilege is granted by extraction or enrollment.
 
+## Reading a failed Restic backup (Agent 0.9.1)
+
+When `restic backup` itself fails, Agent 0.9.1 appends how Restic ended to the
+journal line `BACKUP_FILESYSTEM failed`:
+
+```text
+[pluton-agent] BACKUP_FILESYSTEM failed stage=restic-backup code=restic-backup-failed reason=Restic backup failed. resticExit=3 sourceErrors=EIO:1,ESTALE:1 unrecordedSnapshot=0123abcd
+```
+
+- `resticExit` is Restic's exit status, or `resticSignal` the signal that stopped
+  it (`SIGKILL` from the kernel OOM killer, for example). Exit 3 means Restic saved
+  a snapshot but could not read some source files; exit 1 is a fatal error with no
+  snapshot.
+- `sourceErrors` counts the per-file source errors by the errno that ends each
+  Restic message: `EACCES`, `EPERM`, `ENOENT`, `EIO`, `ESTALE`, `ETIMEDOUT`,
+  `ENOTDIR`, `ELOOP` or `OTHER`. `EIO` and `ESTALE` usually come from a network
+  filesystem (NFS) source, for example a file deleted on the server while Restic
+  read it.
+- `unrecordedSnapshot` is the short ID of the snapshot Restic saved before the
+  Agent refused the backup. It is in the repository but is not a recorded backup:
+  keep it, and do not treat it as a verified restore point.
+
+The line holds no path, file name or Restic message text, and none of it is sent
+to the server, which still receives only the existing failure code and the
+opt-in `sourceDiagnostics`. To read it:
+
+```sh
+journalctl -u pluton-agent --since '2026-01-01 00:00' --no-pager | grep 'BACKUP_FILESYSTEM failed'
+```
+
 ## Upgrade, rollback and diagnostics
 
 Use the detailed [standalone app/runtime upgrade contract](AGENT_UPGRADE.md) and

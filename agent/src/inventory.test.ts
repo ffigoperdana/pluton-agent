@@ -37,13 +37,13 @@ test("advertises BACKUP_FILESYSTEM only with roots and both private tools", () =
   );
 });
 
-test("advertises S3 repositories and backup payload version 5 as Agent 0.9.0", () => {
+test("advertises S3 repositories and backup payload version 5 as Agent 0.9.1", () => {
   const inventory = collectInventory({
     filesystemRootsConfigured: false,
     binDir: path.join(os.tmpdir(), "pluton-agent-absent-private-tools"),
   });
-  assert.equal(AGENT_VERSION, "0.9.0");
-  assert.equal(inventory.agentVersion, "0.9.0");
+  assert.equal(AGENT_VERSION, "0.9.1");
+  assert.equal(inventory.agentVersion, "0.9.1");
   // 0.8.1 is negotiated by version and a signed payload field.
   assert.equal("vanishedSourceEntriesVersion" in inventory.capabilities, false);
   assert.deepEqual(inventory.capabilities.repositoryBackends, ["sftp", "s3"]);
