@@ -204,7 +204,7 @@ root-owned PEM bundle with `--storage-ca-file`; never turn verification off. See
 ```
 
 This builds the package from the committed source and runs it in disposable containers.
-It takes about half an hour, because the virtual machines are emulated (QEMU, no KVM).
+It takes about 45 minutes, because the virtual machines are emulated (QEMU, no KVM).
 Results of 2026-12-28:
 
 | Check | Result |
