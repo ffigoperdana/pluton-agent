@@ -46,6 +46,24 @@ wait_for_agent() {
 # Between two requests; see "After a crash" in docs/UBUNTU_1404.md.
 wait_until_idle() { while [[ -e "$FENCE" ]]; do sleep 0.1; done; }
 as_agent() { start-stop-daemon --start --quiet --pidfile /nonexistent/x --chuid pluton-agent --startas "$@"; }
+# Prints the process ID of a program with the user ID of the Agent in another PID
+# namespace, as in a container.
+container_process() {
+	python3 - "$(id -u pluton-agent)" <<'EOF'
+import ctypes, os, sys
+assert ctypes.CDLL(None).unshare(0x20000000) == 0  # CLONE_NEWPID
+child = os.fork()
+if child:
+    print(child)
+    sys.exit()
+os.setsid()
+null = os.open("/dev/null", os.O_RDWR)
+for descriptor in 0, 1, 2:
+    os.dup2(null, descriptor)
+os.setuid(int(sys.argv[1]))
+os.execv("/usr/bin/tail", ["tail", "-f", "/dev/null"])
+EOF
+}
 installed_version() { sed -n 's/^version=//p' "$ROOT/.verified-install"; }
 preserved() { sha256sum "$CONFIG" /etc/init/pluton-agent.conf; python3 -c 'import json; print(sorted((k, v) for k, v in json.load(open("/var/lib/pluton-agent/identity.json")).items() if k != "completedCommands"))'; }
 
@@ -68,6 +86,12 @@ phase_errors() {
 	refused 'cannot traverse allowed root' "${installer[@]}" "${PACKAGE[@]}" --server "$SERVER" --allowed-root /srv/private --ca-file "$CA" --token-stdin
 	nothing_installed
 	pass 'wrong checksum, missing or unreadable root, plain HTTP and wrong options are refused without a trace'
+	local other
+	other="$(container_process)"
+	refused 'Other processes already run with user ID' "${installer[@]}" "${PACKAGE[@]}" "${connection[@]}" --token-stdin
+	kill -KILL "$other"
+	nothing_installed
+	pass 'a user ID that a container already uses is refused'
 }
 
 phase_install() {
@@ -80,7 +104,7 @@ phase_install() {
 }
 
 phase_service() {
-	local process
+	local process other
 	process="$(main_process)"
 	grep -E '^CapEff:\s+0+$' "/proc/$process/status" >/dev/null
 	[[ "$(stat -c %U "/proc/$process")" == pluton-agent ]]
@@ -95,11 +119,13 @@ phase_service() {
 	pass 'the AppArmor profile blocks setuid gain and system writes, and survives an AppArmor reload'
 
 	start-stop-daemon --start --quiet --background --pidfile /nonexistent/x --chuid pluton-agent --startas /bin/sleep -- 500
+	other="$(container_process)"
 	wait_until_idle
 	kill -KILL "$process"
 	wait_for_agent "$process"
 	if pgrep -U pluton-agent sleep; then return 1; fi
-	pass 'after SIGKILL the leftover child is ended and the Agent is started again'
+	kill -KILL "$other"
+	pass 'after SIGKILL the leftover child is ended, a container is left alone, and the Agent is started again'
 
 	process="$(main_process)"
 	wait_until_idle
@@ -121,8 +147,12 @@ phase_service() {
 
 	wait_until_idle
 	initctl stop "$JOB" > /dev/null
-	printf '{"version":1,"agentId":"x","pid":999999,"operationId":"x"}' > "$FENCE"
-	refused 'BLOCKED: process 999999' "${installer[@]}" status
+	# The second owner is this script: a process ID that is in use again.
+	for process in 999999 "$$"; do
+		printf '{"version":1,"agentId":"x","pid":%s,"operationId":"x"}' "$process" > "$FENCE"
+		touch -d '1 hour ago' "$FENCE"
+		refused 'BLOCKED: an operation was interrupted' "${installer[@]}" status
+	done
 	rm -f "$FENCE"
 	initctl start "$JOB" > /dev/null
 	wait_for_agent 0
@@ -178,10 +208,14 @@ phase_reboot() {
 }
 
 phase_upgrade() {
-	local before output id process
+	local before output id process other
 	before="$(preserved)"
+	other="$(container_process)"
 	package next
 	"${installer[@]}" upgrade --check "${PACKAGE[@]}"
+	touch "$ROOT/bin/extra"
+	refused 'differ from the installation record' "${installer[@]}" upgrade "${PACKAGE[@]}"
+	rm "$ROOT/bin/extra"
 	cp -p /etc/init/pluton-agent.conf /root/job.saved
 	printf '# edited\n' >> /etc/init/pluton-agent.conf
 	refused 'requires review' "${installer[@]}" upgrade "${PACKAGE[@]}"
@@ -192,7 +226,7 @@ phase_upgrade() {
 	package current
 	"${installer[@]}" upgrade "${PACKAGE[@]}" | grep -F 'already installed' >/dev/null
 	[[ "$(installed_version)" == "$CURRENT" && "$(preserved)" == "$before" ]]
-	pass 'upgrade refuses an edited job and a busy Agent, and skips the installed package'
+	pass 'upgrade refuses changed files, an edited job and a busy Agent, and skips the installed package'
 
 	wait_until_idle
 	package broken
@@ -209,7 +243,8 @@ phase_upgrade() {
 	pkill -KILL -f upgrade-ubuntu1404.cjs
 	wait $! || true
 	id="$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' "$ROOT/.upgrade-lock/owner.json")"
-	refused "Interrupted upgrade: $id" "${installer[@]}" status
+	refused "Interrupted upgrade or rollback: $id" "${installer[@]}" status
+	refused "Finish it first with \"rollback $id\"" "${installer[@]}" upgrade "${PACKAGE[@]}"
 	"${installer[@]}" rollback "$id" "${PACKAGE[@]}"
 	[[ "$(installed_version)" == "$CURRENT" && "$(preserved)" == "$before" ]]
 	"${installer[@]}" status > /dev/null
@@ -221,11 +256,24 @@ phase_upgrade() {
 	id="$(sed -n 's/.*Upgrade ID: \([0-9a-f-]*\)\..*/\1/p' <<< "$output")"
 	[[ "$(installed_version)" == "$NEXT" && "$(preserved)" == "$before" && "$(main_process)" != "$process" ]]
 	"${installer[@]}" status > /dev/null
-	wait_until_idle
+	"${installer[@]}" rollback "$id" "${PACKAGE[@]}" > /dev/null 2>&1 &
+	while [[ ! -e "$ROOT/.failed-runtime-$id" ]]; do kill -0 $!; sleep 0.05; done
+	pkill -KILL -f upgrade-ubuntu1404.cjs
+	wait $! || true
+	refused "Interrupted upgrade or rollback: $id" "${installer[@]}" status
 	"${installer[@]}" rollback "$id" "${PACKAGE[@]}"
 	[[ "$(installed_version)" == "$CURRENT" && "$(preserved)" == "$before" ]]
 	"${installer[@]}" status > /dev/null
-	pass "upgrade $CURRENT to $NEXT and rollback keep identity, configuration and job"
+	pass "upgrade $CURRENT to $NEXT and a rollback that was killed and repeated keep identity, configuration and job"
+
+	"${installer[@]}" upgrade "${PACKAGE[@]}" > /dev/null
+	package current
+	"${installer[@]}" upgrade "${PACKAGE[@]}" > /dev/null
+	[[ "$(installed_version)" == "$CURRENT" && "$(preserved)" == "$before" ]]
+	"${installer[@]}" status > /dev/null
+	[[ -d "/proc/$other" ]]
+	kill -KILL "$other"
+	pass 'the older package can be installed as an upgrade; a container with the same user ID was left alone'
 }
 
 phase_uninstall() {

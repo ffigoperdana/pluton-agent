@@ -75,16 +75,36 @@ run_agent() {
 		--chuid "$AGENT_USER:$AGENT_USER" --chdir / --startas "${command[0]}" -- "${command[@]:1}"
 }
 
+# Processes of the account on this host. A container may use the same numeric user ID
+# for something else (999 is common for databases); its processes have another PID
+# namespace and are never touched.
+agent_processes() {
+	local process namespace
+	namespace="$(readlink /proc/self/ns/pid)"
+	for process in $(/usr/bin/pgrep -U "$AGENT_USER"); do
+		if [[ "$(readlink "/proc/$process/ns/pid" 2>/dev/null)" == "$namespace" ]]; then printf '%s\n' "$process"; fi
+	done
+}
+
+signal_agent_processes() {
+	local process result=1
+	for process in $(agent_processes); do
+		kill "-$1" "$process" 2>/dev/null || true
+		result=0
+	done
+	return "$result"
+}
+
 # Upstart has no cgroup to stop. The Agent stops its own children; anything it
 # could not stop (for example after SIGKILL) is ended here by account.
 end_leftover_processes() {
 	local attempt
-	/usr/bin/pkill -TERM -U "$AGENT_USER" || return 0
+	signal_agent_processes TERM || return 0
 	for attempt in 1 2 3 4 5 6 7 8 9 10; do
 		sleep 1
-		/usr/bin/pgrep -U "$AGENT_USER" >/dev/null || return 0
+		[[ -n "$(agent_processes)" ]] || return 0
 	done
-	/usr/bin/pkill -KILL -U "$AGENT_USER" || true
+	signal_agent_processes KILL || true
 }
 
 # Same pause as RestartSec in the systemd unit. "stop" ends the pause early.

@@ -61,10 +61,11 @@ function agentCommand(install) {
   ];
 }
 
-/** 512 MiB of headroom plus the new copy and one spare copy on each filesystem. */
-function validateDisk(availableKiB, installedKiB) {
+/** 512 MiB of headroom plus the new copy and the rollback copy, or the latter only
+ * when the new copy is already on the disk. */
+function validateDisk(availableKiB, installedKiB, copies = 2) {
   requireSafe(
-    installedKiB > 0 && availableKiB >= 2 * installedKiB + 512 * 1024,
+    installedKiB > 0 && availableKiB >= copies * installedKiB + 512 * 1024,
     "Insufficient free disk for the upgrade and its rollback copy.",
     "FILESYSTEM_NO_SPACE",
   );
@@ -161,6 +162,8 @@ function ubuntu1404Context(packageRoot, packageSha256) {
     throw new GuardFailure("The Upstart job is not in a settled state.");
   };
   // Upstart keeps no cgroup, so every process of the account counts as the Agent's.
+  // A container may use the same numeric user ID, but in another PID namespace.
+  const namespace = fs.readlinkSync("/proc/self/ns/pid");
   const processes = () =>
     fs.readdirSync("/proc").flatMap((name) => {
       if (!/^[1-9][0-9]*$/.test(name)) return [];
@@ -168,7 +171,10 @@ function ubuntu1404Context(packageRoot, packageSha256) {
         const uid = /^Uid:\s+([0-9]+)/m.exec(
           fs.readFileSync(`/proc/${name}/status`, "utf8"),
         )[1];
-        return Number(uid) === c.agentUid ? [Number(name)] : [];
+        return Number(uid) === c.agentUid &&
+          fs.readlinkSync(`/proc/${name}/ns/pid`) === namespace
+          ? [Number(name)]
+          : [];
       } catch (error) {
         if (error.code === "ENOENT" || error.code === "ESRCH") return [];
         throw error;
@@ -330,7 +336,11 @@ function ubuntu1404Context(packageRoot, packageSha256) {
       kibibytes("/usr/bin/du", ["-sk", c.app], 0) +
       kibibytes("/usr/bin/du", ["-sk", c.runtime], 0);
     for (const base of [install, exists(c.backups) ? c.backups : "/var/lib"])
-      validateDisk(kibibytes("/bin/df", ["-Pk", base], 3), installed);
+      validateDisk(
+        kibibytes("/bin/df", ["-Pk", base], 3),
+        installed,
+        c.built ? 1 : 2,
+      );
     if (!job().stopped)
       requireSafe(
         run(c.node, [path.join(c.app, "dist/index.js"), "--upgrade-info"]) ===
@@ -361,6 +371,7 @@ function ubuntu1404Context(packageRoot, packageSha256) {
       engine.syncTree,
     );
     c.sync(install);
+    c.built = true;
   };
   c.verifyCandidate = (app) => {
     const next = path.join(
@@ -421,6 +432,36 @@ function ubuntu1404Context(packageRoot, packageSha256) {
   };
   // Rollback runs without the preflight, but its health check needs these values.
   c.loadEnvironment = loadEnvironment;
+  // An upgrade notes its activity file in the receipt, so that a rollback recognizes
+  // it. A manual rollback writes a new one without that note and could not be repeated
+  // after an interruption. Note it here, and only if it names this very transaction
+  // and everything that took part in it has ended.
+  c.resumeRollback = (id) => {
+    const receiptFile = path.join(c.backups, id, "receipt.json");
+    const activity = path.join(c.state, "source-access-activity.json");
+    if (![receiptFile, activity, c.hold].every(exists)) return;
+    c.verifyReceipt(receiptFile);
+    const receipt = JSON.parse(fs.readFileSync(receiptFile, "utf8"));
+    const owner = JSON.parse(
+      fs.readFileSync(path.join(c.hold, "owner.json"), "utf8"),
+    );
+    const token = fs.readFileSync(activity, "utf8");
+    const fence = JSON.parse(token);
+    if (
+      receipt.id === id &&
+      owner.id === id &&
+      !c.processAlive(owner.pid) &&
+      fence.operationId === id &&
+      fence.agentId === engine.identityBinding(c.state).agentId &&
+      !c.processAlive(fence.pid) &&
+      receipt.activity !== token
+    )
+      engine.durableWrite(
+        receiptFile,
+        `${JSON.stringify({ ...receipt, activity: token }, null, 2)}\n`,
+        c.sync,
+      );
+  };
   return c;
 }
 
@@ -451,6 +492,7 @@ function main([mode, packageRoot, packageSha256, id]) {
       ? atStage("MANUAL_ROLLBACK", () => {
           c.loadEnvironment();
           c.whenIdle(() => {});
+          c.resumeRollback(id);
           return engine.rollback(c, id);
         })
       : engine.upgrade(c);
@@ -465,6 +507,10 @@ if (require.main === module) {
   } catch (error) {
     // Deliberately omit subprocess output/configuration/credentials.
     console.error(formatFailure(error));
+    if (process.argv[2] === "rollback")
+      console.error(
+        'The rollback did not finish. If "status" names an interrupted upgrade or rollback, correct the cause and repeat this command.',
+      );
     process.exitCode = 1;
   }
 }

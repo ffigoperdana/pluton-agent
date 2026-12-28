@@ -58,5 +58,8 @@ test('job status and running command are matched exactly', () => {
 test('the upgrade needs room for the new copy, a spare copy and 512 MiB', () => {
   assert.doesNotThrow(() => upgrade.validateDisk(2 * 240_000 + 512 * 1024, 240_000));
   assert.throws(() => upgrade.validateDisk(2 * 240_000 + 512 * 1024 - 1, 240_000));
+  // The new copy is on the disk already when the check is repeated after the build.
+  assert.doesNotThrow(() => upgrade.validateDisk(240_000 + 512 * 1024, 240_000, 1));
+  assert.throws(() => upgrade.validateDisk(240_000 + 512 * 1024 - 1, 240_000, 1));
   for (const [available, installed] of [[NaN, 240_000], [1e9, 0], [1e9, NaN]]) assert.throws(() => upgrade.validateDisk(available, installed));
 });

@@ -28,8 +28,21 @@ Nothing is downloaded or compiled on the Ubuntu 14.04 host.
 - AppArmor enabled (the default on Ubuntu).
 - 1 GiB free in `/opt` for an installation, and about 1 GiB free in both `/opt` and
   `/var/lib` for each upgrade.
+- A user ID for the account `pluton-agent` that nothing else on the host uses, see below.
 - Outbound HTTPS to the Pluton server, a correct clock, and a one-time enrollment token.
 - Agent 0.9.2 reports the same inventory format as 0.9.0; the server must accept that.
+
+Ubuntu 14.04 usually gives a new system account the ID 999. Many container images use the
+same number, for example those of MySQL and PostgreSQL, and the Agent account could then
+read and change their files on the host. The installer refuses an ID that a running
+process has. On a host with containers, choose a free ID before the installation:
+
+```sh
+sudo userdel pluton-agent   # only if a refused installation has just created it
+sudo groupadd --system --gid 870 pluton-agent
+sudo useradd --system --uid 870 --gid pluton-agent --home-dir /var/lib/pluton-agent \
+  --no-create-home --shell /usr/sbin/nologin pluton-agent
+```
 
 ## Build the package
 
@@ -112,18 +125,25 @@ heartbeat of the new version. If that fails, it restores the previous version by
 `Failed stage: PREFLIGHT` means that nothing was changed, most often because the Agent
 was working for longer than the 20 seconds the installer waits. Try again when it is idle.
 
-To return to the previous version later, use the upgrade ID that was printed, **with
-the same package that did the upgrade**:
+To return to the previous version, use the upgrade ID that was printed, **with the same
+package that did the upgrade**:
 
 ```sh
 sudo bash install-agent-ubuntu1404.sh rollback <upgrade-id> --package <that-package> --sha256 <sha256>
 ```
 
-The same command recovers an upgrade that was interrupted; `status` shows its ID.
+This works until the new version has completed its first command, for example a backup.
+After that the rollback is refused, because the identity file has changed. Then install the
+older package with `upgrade`, after checking in [COMPATIBILITY.md](COMPATIBILITY.md) what
+the older version lacks.
 
-Every upgrade keeps the previous version in `/var/lib/pluton-agent-upgrades/<id>` and
-`/opt/pluton-agent/.previous*-<id>` (about 500 MiB together). When the new version is
-accepted and no rollback is wanted, these paths of that one ID may be removed.
+The same `rollback` command recovers an upgrade or a rollback that was interrupted.
+`status` shows its ID; until then the Agent does no work.
+
+Every upgrade keeps copies in `/var/lib/pluton-agent-upgrades/<id>` and, depending on how it
+ended, in `/opt/pluton-agent/.previous*-<id>`, `.failed*-<id>` or `.next*-<id>` (about
+500 MiB together). When the installed version is accepted, `status` ends with exit code 0
+and no rollback is wanted, these paths of that one ID may be removed.
 
 ## Uninstall
 
@@ -146,7 +166,7 @@ server; do that in the Pluton UI. Copies of earlier upgrades are never removed.
 | `NoNewPrivileges`, `RestrictSUIDSGID` | **Partly lost.** A setuid program can still start as user 0, but without any capability and under the same write rules |
 | `PrivateTmp` | **Lost.** `/tmp` is shared with the host |
 | `LockPersonality` | **Lost** |
-| cgroup process tracking | **Lost.** Leftover processes are found by account, so nothing else may run as `pluton-agent` |
+| cgroup process tracking | **Lost.** Leftover processes are found by user ID, so nothing else on the host may use the ID of `pluton-agent`. Processes in containers are left alone |
 | journald | Upstart log file |
 
 Restoring files to a path in the first AppArmor row is therefore not possible.
@@ -199,8 +219,11 @@ The life cycle covers, with a synthetic server and verified TLS:
   `kill -9`, stop, a damaged configuration, and reboot;
 - one backup to an SFTP repository on the same machine with files, a MySQL 5.5 dump and a
   PostgreSQL 9.3 dump, and the restore of all three;
-- upgrade, automatic rollback of a version that cannot run, recovery of an upgrade that
-  was killed, manual rollback, and refusal of a busy Agent or an edited job file;
+- upgrade, automatic rollback of a version that cannot run, recovery of an upgrade and of a
+  rollback that were killed, return to an older package, and refusal of a busy Agent, changed
+  files or an edited job file;
+- a process with the same user ID in another PID namespace, as in a container, which is left
+  alone;
 - uninstall with and without `--purge`, installation without AppArmor, and a refused token.
 
 The test copy of Node.js in the suite is patched to start on Ubuntu 14.04 directly,
@@ -218,7 +241,8 @@ keep the log.
 1. Write down `uname -r`, `lsb_release -d`, `initctl version`, `df -h /opt /var/lib` and
    the database engine and version with its client (`mysqldump --version`,
    `pg_dump --version`).
-2. Check that no account named `pluton-agent` with other uses exists.
+2. Check that no account named `pluton-agent` with other uses exists. If the host runs
+   containers, create the account with a free ID first.
 3. `sha256sum -c SHA256SUMS`, then `--check` passes.
 4. Install with a token of a test device. `status` ends with exit code 0 and shows
    `pluton-agent (enforce)`.

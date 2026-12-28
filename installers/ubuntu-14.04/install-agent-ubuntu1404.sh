@@ -436,7 +436,7 @@ validate_platform() {
 	[[ "${ID:-}:${VERSION_ID:-}" == 'ubuntu:14.04' ]] || fail 'This package is for Ubuntu 14.04 only. Use install-agent.sh on supported current systems.'
 	[[ "$(uname -m)" == 'x86_64' ]] || fail 'Unsupported architecture. This package supports x86_64 only.'
 	local command
-	for command in awk cat chmod chown cp cut df find getent grep groupadd gzip id initctl install ln mkdir mktemp mv pgrep pkill readlink rm rmdir sed sha256sum sleep sort start-stop-daemon stat tar tr uname useradd; do
+	for command in awk cat chmod chown cp cut df find getent grep groupadd gzip id initctl install ln mkdir mktemp mv pgrep ps readlink rm rmdir sed sha256sum sleep sort start-stop-daemon stat tar tr uname useradd; do
 		command -v "$command" >/dev/null 2>&1 || fail "Required utility is unavailable: $command"
 	done
 	[[ "$(initctl version 2>/dev/null)" == 'init (upstart '* ]] || fail 'Upstart must be the active init system on this host.'
@@ -481,6 +481,15 @@ preflight_install() {
 	validate_storage_ca_file
 	validate_apparmor
 	validate_free_space
+}
+
+# Everything with the user ID of the account counts as part of the Agent.
+validate_account_is_unused() {
+	local uid
+	uid="$(id -u "$AGENT_USER")"
+	if pgrep -U "$uid" >/dev/null; then
+		fail "Other processes already run with user ID $uid, which this host gave to $AGENT_USER; a container may use the same ID. Read \"Requirements\" in docs/UBUNTU_1404.md to choose a free ID."
+	fi
 }
 
 cleanup_stage() {
@@ -597,6 +606,7 @@ install_agent() {
 	fi
 	unpack_verified_package
 	ensure_agent_account
+	validate_account_is_unused
 	validate_agent_access_to_roots
 	validate_fresh_install
 	create_agent_state
@@ -616,11 +626,35 @@ require_installed() {
 		fail 'No Agent installed from the Ubuntu 14.04 package was found.'
 }
 
+tree_is_unchanged() {
+	local digest
+	digest="$(verified_tree_digest "$INSTALL_ROOT")" && grep -Fx "tree=$digest" "$PROVENANCE" >/dev/null
+}
+
+interrupted_upgrade() {
+	local id
+	[[ -e "$INSTALL_ROOT/.upgrade-lock" ]] || return 1
+	id="$(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$INSTALL_ROOT/.upgrade-lock/owner.json" 2>/dev/null)" || true
+	printf '%s' "${id:-unknown-id}"
+}
+
+# The Agent keeps this file for the time of one operation. After a crash or power loss
+# it stays and, by design, blocks the Agent until an operator has looked. Its process
+# ID may belong to another process by then, but only to one that started later.
+operation_was_interrupted() {
+	local owner written running
+	written="$(stat -c '%Y' -- "$STATE_DIR/source-access-activity.json" 2>/dev/null)" || return 1
+	owner="$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$STATE_DIR/source-access-activity.json" 2>/dev/null)" || return 1
+	written=$(($(date +%s) - written))
+	running="$(ps -o etimes= -p "${owner:-0}" 2>/dev/null)" || running=0
+	((written > running + 5))
+}
+
 show_status() {
 	require_installed
-	local result=0 digest process confinement
+	local result=0 process confinement upgrade
 	grep -E '^(version|commit|package|node|restic|rclone|libc6)=' "$PROVENANCE"
-	if digest="$(verified_tree_digest "$INSTALL_ROOT")" && grep -Fx "tree=$digest" "$PROVENANCE" >/dev/null; then
+	if tree_is_unchanged; then
 		log 'Installed files: unchanged since installation or upgrade.'
 	else
 		log 'Installed files: DIFFERENT from the installation record.'
@@ -635,15 +669,11 @@ show_status() {
 			result=3
 		fi
 	else result=3; fi
-	if [[ -e "$INSTALL_ROOT/.upgrade-lock" ]]; then
-		log "Interrupted upgrade: $(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$INSTALL_ROOT/.upgrade-lock/owner.json"). Use \"rollback\" with this ID."
+	if upgrade="$(interrupted_upgrade)"; then
+		log "Interrupted upgrade or rollback: $upgrade. The Agent does no work until \"rollback\" with this ID has finished."
 		result=3
-	fi
-	# The Agent keeps this file for the time of one operation. After a crash or power
-	# loss it stays and, by design, blocks the Agent until an operator has looked.
-	local fence="$STATE_DIR/source-access-activity.json" owner
-	if owner="$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$fence" 2>/dev/null)" && [[ -n "$owner" && ! -d "/proc/$owner" ]]; then
-		log "BLOCKED: process $owner ended in the middle of an operation and left $fence. See \"After a crash\" in docs/UBUNTU_1404.md."
+	elif operation_was_interrupted; then
+		log "BLOCKED: an operation was interrupted and left $STATE_DIR/source-access-activity.json. See \"After a crash\" in docs/UBUNTU_1404.md."
 		result=3
 	fi
 	log "Log: $LOG_FILE"
@@ -652,13 +682,17 @@ show_status() {
 
 change_version() {
 	require_installed
-	local mode="$ACTION" variant='--without-apparmor'
+	local mode="$ACTION" variant='--without-apparmor' upgrade
 	if [[ "$CHECK" == 'true' ]]; then mode='check'; fi
 	if grep -Fx "exec $RUNTIME_DIR/libexec/agent-service --apparmor" "$JOB_FILE" >/dev/null 2>&1; then variant='--apparmor'; fi
 	[[ -f "$JOB_FILE" && "$(<"$JOB_FILE")" == "$(job_text "$variant")" ]] || fail "$JOB_FILE differs from the text this installer wrote and requires review."
-	if [[ "$ACTION" == 'upgrade' ]] && grep -Fx "package=$PACKAGE_SHA256" "$PROVENANCE" >/dev/null; then
-		log 'This package is already installed; nothing was changed.'
-		return
+	if [[ "$ACTION" == 'upgrade' ]]; then
+		if upgrade="$(interrupted_upgrade)"; then fail "An upgrade or rollback was interrupted. Finish it first with \"rollback $upgrade\"; nothing was changed."; fi
+		tree_is_unchanged || fail 'The installed files differ from the installation record and require review; nothing was changed.'
+		if grep -Fx "package=$PACKAGE_SHA256" "$PROVENANCE" >/dev/null; then
+			log 'This package is already installed; nothing was changed.'
+			return
+		fi
 	fi
 	unpack_verified_package
 	env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C \
