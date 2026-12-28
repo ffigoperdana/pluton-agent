@@ -176,7 +176,8 @@ function ubuntu1404Context(packageRoot, packageSha256) {
           ? [Number(name)]
           : [];
       } catch (error) {
-        if (error.code === "ENOENT" || error.code === "ESRCH") return [];
+        // It ended meanwhile; old kernels then report EACCES for its namespace.
+        if (error.code === "ESRCH" || !exists(`/proc/${name}`)) return [];
         throw error;
       }
     });
@@ -201,21 +202,14 @@ function ubuntu1404Context(packageRoot, packageSha256) {
       return error.code !== "ENOENT";
     }
   };
-  // A heartbeat takes about a second and starts short-lived children, for example to
-  // ask a database client for its version. A backup takes longer and is refused.
-  c.whenIdle = (check) => {
+  // The same check must pass, only not at once: a heartbeat takes about a second and
+  // starts short-lived children, for example to ask a tool for its version, and such a
+  // child can outlive its parent for a moment. A backup takes longer and is refused.
+  const eventually = (check) => {
     const deadline = Date.now() + 20_000;
-    const assertNotWorking = () =>
-      requireSafe(
-        !agentIsWorking(),
-        "Agent operation is active; nothing was stopped. Retry after drain.",
-      );
     for (;;) {
       try {
-        assertNotWorking();
-        check();
-        assertNotWorking();
-        return;
+        return check();
       } catch (error) {
         if (!(error instanceof GuardFailure) || Date.now() > deadline)
           throw error;
@@ -223,22 +217,37 @@ function ubuntu1404Context(packageRoot, packageSha256) {
       }
     }
   };
+  c.whenIdle = (check) => {
+    const assertNotWorking = () =>
+      requireSafe(
+        !agentIsWorking(),
+        "Agent operation is active; nothing was stopped. Retry after drain.",
+      );
+    eventually(() => {
+      assertNotWorking();
+      check();
+      assertNotWorking();
+    });
+  };
 
   let env;
   c.service = {
     active: () => !job().stopped,
     // No process at all is idle too: a failed version waits for its next start.
-    assertIdle: () => {
-      const { pid } = job();
-      requireSafe(
-        processes().every((other) => other === pid),
-        "Agent has active/unknown child operations; nothing was stopped.",
-      );
-    },
+    assertIdle: () =>
+      eventually(() => {
+        const { pid } = job();
+        requireSafe(
+          processes().every((other) => other === pid),
+          "Agent has active/unknown child operations; nothing was stopped.",
+        );
+      }),
     assertEmpty: () =>
-      requireSafe(
-        job().stopped && processes().length === 0,
-        "Agent processes did not drain.",
+      eventually(() =>
+        requireSafe(
+          job().stopped && processes().length === 0,
+          "Agent processes did not drain.",
+        ),
       ),
     stop: () => {
       if (!job().stopped)

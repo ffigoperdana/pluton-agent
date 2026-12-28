@@ -143,7 +143,9 @@ The same `rollback` command recovers an upgrade or a rollback that was interrupt
 Every upgrade keeps copies in `/var/lib/pluton-agent-upgrades/<id>` and, depending on how it
 ended, in `/opt/pluton-agent/.previous*-<id>`, `.failed*-<id>` or `.next*-<id>` (about
 500 MiB together). When the installed version is accepted, `status` ends with exit code 0
-and no rollback is wanted, these paths of that one ID may be removed.
+and no rollback is wanted, these paths of that one ID may be removed. A power loss during
+an installation or upgrade can also leave `/opt/.pluton-agent-stage.*`; it may be removed
+when no installer is running.
 
 ## Uninstall
 

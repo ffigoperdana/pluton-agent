@@ -257,7 +257,7 @@ phase_upgrade() {
 	[[ "$(installed_version)" == "$NEXT" && "$(preserved)" == "$before" && "$(main_process)" != "$process" ]]
 	"${installer[@]}" status > /dev/null
 	"${installer[@]}" rollback "$id" "${PACKAGE[@]}" > /dev/null 2>&1 &
-	while [[ ! -e "$ROOT/.failed-runtime-$id" ]]; do kill -0 $!; sleep 0.05; done
+	while [[ ! -e "$ROOT/.failed-$id" ]]; do kill -0 $!; sleep 0.05; done
 	pkill -KILL -f upgrade-ubuntu1404.cjs
 	wait $! || true
 	refused "Interrupted upgrade or rollback: $id" "${installer[@]}" status
