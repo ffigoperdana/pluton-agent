@@ -211,8 +211,9 @@ real Pluton server, S3 from this host, and restore to this host through the serv
 
 ## Acceptance checklist for a cloned server
 
-Work on an isolated clone that cannot reach production systems. Stop at the first
-failure and keep the log.
+Work on an isolated clone that reaches only a Pluton server and an empty test
+repository, never the systems the original host talks to. Stop at the first failure and
+keep the log.
 
 1. Write down `uname -r`, `lsb_release -d`, `initctl version`, `df -h /opt /var/lib` and
    the database engine and version with its client (`mysqldump --version`,
