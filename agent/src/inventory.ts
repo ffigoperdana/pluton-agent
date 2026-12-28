@@ -13,7 +13,7 @@ import {
   detectDatabaseBinary,
 } from "./lifecyclePolicy.js";
 
-export const AGENT_VERSION = "0.9.1";
+export const AGENT_VERSION = "0.9.2";
 
 const SAFE_COMMANDS: AgentCapabilities["commandTypes"] = [
   "PING",

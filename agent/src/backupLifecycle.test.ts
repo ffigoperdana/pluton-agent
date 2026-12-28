@@ -22,6 +22,8 @@ import { collectInventory } from "./inventory.js";
 import {
   detectDatabaseBinary,
   parseBackupLifecycle,
+  postgresPackageVersions,
+  supportsGtidPurgedOption,
   validateHookExecutable,
   type BackupLifecycle,
   type DatabaseBackup,
@@ -274,6 +276,84 @@ for (const [name, code] of [
       }
     },
   );
+
+test("PostgreSQL package directories: newest first, 9.3 to 9.6 last, other names ignored", () => {
+  assert.deepEqual(
+    postgresPackageVersions(["9.3", "9.6", "17", "9.2", "8.4", "16", "9.10", "common", "9", "017"]),
+    ["17", "16", "9.6", "9.3"],
+  );
+  assert.deepEqual(
+    postgresPackageVersions(["9.3", "10", "11", "12", "13", "14", "15", "16", "17"]),
+    ["17", "16", "15", "14", "13", "12", "11", "10"],
+    "Older packages never displace a client that was already selected",
+  );
+});
+
+test("only MySQL clients before 5.6 lack --set-gtid-purged", () => {
+  for (const [version, supported] of [
+    ["mysqldump  Ver 10.13 Distrib 5.5.62, for debian-linux-gnu (x86_64)", false],
+    ["mysqldump  Ver 10.13 Distrib 5.1.73, for redhat-linux-gnu (x86_64)", false],
+    ["mysqldump  Ver 10.13 Distrib 5.6.33, for debian-linux-gnu (x86_64)", true],
+    ["mysqldump  Ver 10.13 Distrib 5.7.44, for Linux (x86_64)", true],
+    ["mysqldump  Ver 8.0.40-0ubuntu0.24.04.1 for Linux on x86_64 ((Ubuntu))", true],
+    ["mysqldump Ver 8.0.40 for Linux", true],
+    ["mysqldump  Ver 8.4.5 for Linux on x86_64 (MySQL Community Server - GPL)", true],
+    ["mysqldump from an unknown vendor", true],
+  ] as const)
+    assert.equal(supportsGtidPurgedOption(version), supported, version);
+});
+
+for (const [client, gtid] of [
+  ["bin", true],
+  ["mysql-legacy", false],
+] as const)
+  executionTest(
+    `mysql client in ${client}: GTID option is ${gtid ? "kept" : "left out"}, every other option is unchanged`,
+    async () => {
+      const f = await fixture({
+        database: { ...database, engine: "mysql", includeRoutines: true },
+      });
+      try {
+        f.config.databaseBinDirs = [path.join(tools!, client)];
+        await executeFilesystemBackup(f.input);
+        const [dump] = await calls(path.join(f.dataDir, "dump-calls"));
+        assert.deepEqual(dump.args.slice(1), [
+          "--single-transaction",
+          "--quick",
+          "--skip-lock-tables",
+          "--hex-blob",
+          ...(gtid ? ["--set-gtid-purged=OFF"] : []),
+          "--no-tablespaces",
+          "--routines",
+          "--databases",
+          "example_db",
+        ]);
+      } finally {
+        await rm(f.root, { recursive: true, force: true });
+      }
+    },
+  );
+
+executionTest(
+  "mysql client without VERIFY_IDENTITY never downgrades TLS: the backup fails as client-incompatible",
+  async () => {
+    const f = await multiFixture([
+      { ...multiEntries(["mysql"])[0], tls: "verify-identity" },
+    ]);
+    try {
+      f.config.databaseBinDirs = [path.join(tools!, "mysql-legacy")];
+      await assert.rejects(executeFilesystemBackup(f.input), (error) => {
+        assert.ok(error instanceof BackupFilesystemError);
+        assert.equal(error.stage, "database-dump");
+        assert.equal(error.code, "database-client-incompatible");
+        return true;
+      });
+      assert.deepEqual(await calls(path.join(f.dataDir, "dump-calls")), []);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  },
+);
 
 executionTest(
   "missing client and invalid/nonexecutable/symlink hooks fail before job or backup",

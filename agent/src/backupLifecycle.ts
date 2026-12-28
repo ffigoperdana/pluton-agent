@@ -13,7 +13,9 @@ import { realpathSync } from "node:fs";
 import {
   assertRootOwnedPath,
   detectDatabaseBinary,
+  detectDatabaseClient,
   lifecycleDatabases,
+  supportsGtidPurgedOption,
   validateHookExecutable,
   type BackupLifecycle,
   type DatabaseBackup,
@@ -286,11 +288,11 @@ export class BackupLifecycleJob {
         { mode: 0o600, flag: "wx" },
       );
       await chmod(credentials, 0o600);
-      const binary = detectDatabaseBinary(
+      const client = detectDatabaseClient(
         db.engine,
         this.config.databaseBinDirs,
       );
-      if (!binary)
+      if (!client)
         throw new BackupLifecycleError(
           "database-dump",
           this.lifecycle.version === 1
@@ -320,8 +322,11 @@ export class BackupLifecycleJob {
               "--skip-lock-tables",
               "--hex-blob",
             ];
-      if (db.engine === "mysql")
-        args.push("--set-gtid-purged=OFF", "--no-tablespaces");
+      if (db.engine === "mysql") {
+        if (supportsGtidPurgedOption(client.version))
+          args.push("--set-gtid-purged=OFF");
+        args.push("--no-tablespaces");
+      }
       if (db.engine !== "postgresql") {
         if (db.includeRoutines) args.push("--routines");
         if (db.includeEvents) args.push("--events");
@@ -329,7 +334,7 @@ export class BackupLifecycleJob {
       }
       const relative = `pluton/database/${db.dumpFilename}`;
       const output = await runLifecycleProcess({
-        binary,
+        binary: client.binary,
         args,
         cwd: this.workspace,
         timeoutSeconds: db.timeoutSeconds,

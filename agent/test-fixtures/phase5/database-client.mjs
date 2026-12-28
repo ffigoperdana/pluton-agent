@@ -4,13 +4,18 @@ import { basename, dirname, join } from "node:path";
 import { readFileSync, statSync, appendFileSync, symlinkSync } from "node:fs";
 const args = process.argv.slice(2);
 const isPostgres = basename(process.argv[1]) === "pg_dump";
+// Same version text and refusals as mysqldump 5.5.62 from Ubuntu 14.04.
+const isLegacyMysql =
+  basename(dirname(process.argv[1])) === "mysql-legacy";
 if (args.includes("--version")) {
   console.log(
     isPostgres
       ? "pg_dump (PostgreSQL) 17.6"
       : basename(process.argv[1]) === "mariadb-dump"
         ? "mariadb-dump Ver 10.19 Distrib 10.11.6-MariaDB"
-        : "mysqldump Ver 8.0.40 for Linux",
+        : isLegacyMysql
+          ? "mysqldump  Ver 10.13 Distrib 5.5.62, for debian-linux-gnu (x86_64)"
+          : "mysqldump Ver 8.0.40 for Linux",
   );
 } else {
   const defaults = isPostgres
@@ -18,6 +23,16 @@ if (args.includes("--version")) {
     : args[0]?.replace(/^--defaults-file=/, "");
   const config = readFileSync(defaults, "utf8");
   const workspace = dirname(defaults);
+  if (isLegacyMysql && config.includes("ssl-mode=VERIFY_IDENTITY")) {
+    console.error(
+      "Unknown value to --ssl-mode: 'VERIFY_IDENTITY'. Use --ssl-mode=REQUIRED",
+    );
+    process.exit(1);
+  }
+  if (isLegacyMysql && args.some((arg) => arg.startsWith("--set-gtid-purged"))) {
+    console.error("mysqldump: unknown variable 'set-gtid-purged=OFF'");
+    process.exit(7);
+  }
   if (
     (statSync(defaults).mode & 0o777) !== 0o600 ||
     (statSync(workspace).mode & 0o777) !== 0o700
