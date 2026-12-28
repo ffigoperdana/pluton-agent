@@ -183,6 +183,41 @@ function ubuntu1404Context(packageRoot, packageSha256) {
   const confined = () =>
     /^exec .* --apparmor$/m.test(fs.readFileSync(c.unit, "utf8"));
 
+  // A live Agent holds the activity file. This transaction may hold it itself, and one
+  // left by a dead process is for the checks of the transaction, not for waiting.
+  const agentIsWorking = () => {
+    try {
+      const { pid } = JSON.parse(
+        fs.readFileSync(path.join(c.state, "source-access-activity.json"), "utf8"),
+      );
+      return pid !== process.pid && c.processAlive(pid);
+    } catch (error) {
+      return error.code !== "ENOENT";
+    }
+  };
+  // A heartbeat takes about a second and starts short-lived children, for example to
+  // ask a database client for its version. A backup takes longer and is refused.
+  c.whenIdle = (check) => {
+    const deadline = Date.now() + 20_000;
+    const assertNotWorking = () =>
+      requireSafe(
+        !agentIsWorking(),
+        "Agent operation is active; nothing was stopped. Retry after drain.",
+      );
+    for (;;) {
+      try {
+        assertNotWorking();
+        check();
+        assertNotWorking();
+        return;
+      } catch (error) {
+        if (!(error instanceof GuardFailure) || Date.now() > deadline)
+          throw error;
+        pause(250);
+      }
+    }
+  };
+
   let env;
   c.service = {
     active: () => !job().stopped,
@@ -302,22 +337,20 @@ function ubuntu1404Context(packageRoot, packageSha256) {
           UPGRADE_INFO,
         "Running Agent lacks upgrade protocol v1; safely drain and stop it first.",
       );
-    // Last, so that little time passes until the transaction holds the Agent. A
-    // heartbeat keeps this file, and asks database clients for their version, for
-    // about a second. A backup takes longer and is refused as before.
-    const activity = path.join(c.state, "source-access-activity.json");
-    for (let i = 0; i < 40 && exists(activity); i++) pause(250);
-    engine.assertLocallyDrained(c);
-    c.service.assertIdle();
-    const { pid, restarting } = job();
-    requireSafe(
-      !restarting,
-      "The installed Agent keeps restarting; review its log and stop it first.",
-    );
-    requireSafe(
-      !pid || isAgent(pid),
-      "Running process or its AppArmor profile differs from the installed Agent.",
-    );
+    // Last, so that little time passes until the transaction holds the Agent.
+    c.whenIdle(() => {
+      engine.assertLocallyDrained(c);
+      c.service.assertIdle();
+      const { pid, restarting } = job();
+      requireSafe(
+        !restarting,
+        "The installed Agent keeps restarting; review its log and stop it first.",
+      );
+      requireSafe(
+        !pid || isAgent(pid),
+        "Running process or its AppArmor profile differs from the installed Agent.",
+      );
+    });
   };
   c.build = (id, next) => {
     engine.copyApp(path.join(packageRoot, "app"), next, c);
@@ -417,6 +450,7 @@ function main([mode, packageRoot, packageSha256, id]) {
     mode === "rollback"
       ? atStage("MANUAL_ROLLBACK", () => {
           c.loadEnvironment();
+          c.whenIdle(() => {});
           return engine.rollback(c, id);
         })
       : engine.upgrade(c);

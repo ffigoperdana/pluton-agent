@@ -110,7 +110,7 @@ Upstart in place of systemd. It replaces the application, Node.js, Restic, Rclon
 private library together, keeps identity and configuration, and requires a signed
 heartbeat of the new version. If that fails, it restores the previous version by itself.
 `Failed stage: PREFLIGHT` means that nothing was changed, most often because the Agent
-was still working. Wait until it is idle and try again.
+was working for longer than the 20 seconds the installer waits. Try again when it is idle.
 
 To return to the previous version later, use the upgrade ID that was printed, **with
 the same package that did the upgrade**:
@@ -188,7 +188,7 @@ Results of 2026-12-28:
 | Check | Result |
 | --- | --- |
 | Complete Agent suite in containers, Ubuntu 14.04 and Debian 12 | 353 tests each: 353 pass, 0 fail, 0 skipped |
-| The same suite in a booted Ubuntu 14.04.6 with kernel 3.13 | 353 pass, 0 fail, 0 skipped. Two tests get more time there, because their limits (25 and 400 ms) are too short for an emulated processor |
+| The same suite in a booted Ubuntu 14.04.6 with kernel 3.13 | 353 pass, 0 fail, 0 skipped. Three time limits in the tests (25, 300 and 400 ms) are longer there, because they are too short for an emulated processor |
 | Life cycle in a booted Ubuntu 14.04.6 with kernel 3.13 and with kernel 4.4 | Pass |
 
 The life cycle covers, with a synthetic server and verified TLS:

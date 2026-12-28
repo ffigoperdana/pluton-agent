@@ -273,10 +273,12 @@ phase_suite() {
 	{ apt-get update && apt-get install -y --no-install-recommends acl; } > /root/apt.log 2>&1
 	useradd --uid "$(stat -c %u /workspace)" --create-home tester
 	ln -s /patched/bin/node /usr/local/bin/node
-	# Two tests allow less time than the emulated processor needs to get as far as the
-	# behaviour they check: 25 ms for a first request and 400 ms until a hook has started
-	# its child. Only this disposable copy gets more; the suite containers run unchanged.
+	# Three limits are shorter than the emulated processor needs to get as far as the
+	# behaviour under test: 25 ms for a first request, 300 ms for a snapshot lookup and
+	# 400 ms until a hook has started its child. Only this disposable copy gets more; the
+	# suite containers run unchanged.
 	more_time commandStatus "AgentTransport(local, 25)" "AgentTransport(local, 250)"
+	more_time backupFilesystem "parentLookupTimeoutMs: 300" "parentLookupTimeoutMs: 3000"
 	more_time backupLifecycle "Date.now() - started > 400" "Date.now() - started > 3000"
 	su tester -c "PATH=/patched/bin:$PATH PLUTON_PHASE5_TEST_TOOLS=/opt/pluton-phase5-tools \
 		PLUTON_EXCLUSIONS_RESTIC=/opt/pluton-agent/bin/restic bash /workspace/tests/ubuntu-14.04/run-suite.sh --test-shard=$1"
