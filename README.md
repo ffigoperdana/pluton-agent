@@ -1,11 +1,12 @@
 # Pluton Linux Managed Agent
 
 Standalone, outbound-only Linux Managed Agent for the open-source Pluton community
-fork. Agent version **0.9.1**; target **Ubuntu Server 22.04 LTS,
+fork. Agent version **0.9.2**; target **Ubuntu Server 22.04 LTS,
 x86_64, systemd and cgroup v2**. Ubuntu **24.04 LTS** and **Debian 13** pass disposable
 userland validation; full native support awaits booted-VM acceptance.
 See the [Ubuntu audit and test results](docs/UBUNTU_VALIDATION.md) and the
-[Debian 13 results](docs/DEBIAN_VALIDATION.md).
+[Debian 13 results](docs/DEBIAN_VALIDATION.md). Ubuntu **14.04** needs the separate
+[prebuilt package](docs/UBUNTU_1404.md), tested in virtual machines only.
 Apache-2.0 attribution is preserved in LICENSE and
 NOTICE. This is an independently maintained extraction, not an upstream endorsement.
 

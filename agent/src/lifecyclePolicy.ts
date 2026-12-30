@@ -323,6 +323,22 @@ export function validateHookExecutable(
   return assertRootOwnedPath(path.join(root, validated.id));
 }
 
+/**
+ * Package directories below /usr/lib/postgresql, newest first. PostgreSQL 9.x
+ * uses two-part names (9.3 on Ubuntu 14.04); pg_dump before 9.3 has no --dbname.
+ */
+export function postgresPackageVersions(names: string[]): string[] {
+  return names
+    .filter((version) => /^(?:9\.[3-6]|[1-9][0-9])$/.test(version))
+    .sort((a, b) => Number(b) - Number(a))
+    .slice(0, 8);
+}
+
+/** MySQL clients before 5.6 have no GTIDs and refuse the option that omits them. */
+export function supportsGtidPurgedOption(version: string): boolean {
+  return !/\bDistrib 5\.[0-5]\.\d/.test(version);
+}
+
 /** Client selection never searches an untrusted PATH or accepts a UI executable. */
 function postgresPackageBinDirs(): string[] {
   try {
@@ -330,11 +346,9 @@ function postgresPackageBinDirs(): string[] {
     // invoked under that canonical name. Use the actual packaged executable,
     // not a wrapper that selects user cluster/environment defaults.
     const root = assertRootOwnedPath("/usr/lib/postgresql", true);
-    return readdirSync(root)
-      .filter((version) => /^(?:[1-9][0-9])$/.test(version))
-      .sort((a, b) => Number(b) - Number(a))
-      .slice(0, 8)
-      .map((version) => path.join(root, version, "bin"));
+    return postgresPackageVersions(readdirSync(root)).map((version) =>
+      path.join(root, version, "bin"),
+    );
   } catch {
     return [];
   }
@@ -344,6 +358,13 @@ export function detectDatabaseBinary(
   engine: DatabaseEngine,
   binDirs?: string[],
 ): string | undefined {
+  return detectDatabaseClient(engine, binDirs)?.binary;
+}
+
+export function detectDatabaseClient(
+  engine: DatabaseEngine,
+  binDirs?: string[],
+): { binary: string; version: string } | undefined {
   if (process.platform !== "linux") return undefined;
   const names =
     engine === "mariadb"
@@ -391,7 +412,7 @@ export function detectDatabaseBinary(
             !isMaria &&
             /mysqldump.*(?:Ver|Distrib)\s+\d/i.test(version.stdout))
         )
-          return binary;
+          return { binary, version: version.stdout.trim() };
       } catch {
         /* Missing or unsafe client: not advertised. */
       }

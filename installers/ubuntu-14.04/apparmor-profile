@@ -1,0 +1,27 @@
+# Pluton Agent on Ubuntu 14.04. The account's own file permissions still apply;
+# this profile takes the place of ProtectSystem=full, NoNewPrivileges and the empty
+# CapabilityBoundingSet of the systemd unit. There is no capability rule, so a
+# setuid program started by the Agent gains no privilege, and the deny rules below
+# also hold for a process that became user 0 that way.
+profile pluton-agent flags=(attach_disconnected) {
+  / r,
+  /** mrwlk,
+  /** ix,
+
+  network,
+  signal (send, receive) peer=pluton-agent,
+  signal (receive) peer=unconfined,
+  ptrace (read, readby) peer=pluton-agent,
+  ptrace (readby, tracedby) peer=unconfined,
+
+  deny /{bin,boot,etc,lib,lib32,lib64,libx32,root,sbin,usr}/** wl,
+  deny /opt/pluton-agent/** wl,
+  deny /var/lib/{apt,dpkg,pluton-agent-upgrades}/** wl,
+  deny /var/spool/cron/** wl,
+  deny /sys/** wl,
+  deny /proc/sys/** wl,
+  deny /proc/sysrq-trigger wl,
+
+  deny /dev/{mem,kmem,port} rwlk,
+  deny /dev/{sd,hd,vd,xvd,nvme,md,dm-,loop,mapper/,disk/}** rwlk,
+}

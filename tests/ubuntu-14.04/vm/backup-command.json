@@ -1,0 +1,60 @@
+{
+  "id": "command-backup-01",
+  "type": "BACKUP_FILESYSTEM",
+  "payload": {
+    "version": 3,
+    "backupId": "backup-01",
+    "planId": "plan-01",
+    "sourcePath": "/srv/app-01",
+    "excludes": [],
+    "repository": {
+      "remoteName": "pluton",
+      "path": "managed/app-01",
+      "initialize": true
+    },
+    "rclone": {
+      "type": "sftp",
+      "options": {
+        "host": "localhost",
+        "user": "sftpbackup",
+        "pass": "synthetic-sftp-password-01"
+      }
+    },
+    "repositoryPassword": "synthetic-repository-password-01",
+    "lifecycle": {
+      "version": 2,
+      "databases": [
+        {
+          "databaseId": "db_shop",
+          "engine": "mysql",
+          "host": "localhost",
+          "port": 3306,
+          "tls": "local",
+          "database": "shop",
+          "username": "backup_reader",
+          "password": "synthetic-db-password-01",
+          "dumpFilename": "shop.sql",
+          "timeoutSeconds": 60,
+          "maxDumpBytes": 10485760,
+          "includeRoutines": true,
+          "includeEvents": true
+        },
+        {
+          "databaseId": "db_ledger",
+          "engine": "postgresql",
+          "host": "localhost",
+          "port": 5432,
+          "tls": "local",
+          "database": "ledger",
+          "username": "backup_reader",
+          "password": "synthetic-db-password-02",
+          "dumpFilename": "ledger.sql",
+          "timeoutSeconds": 60,
+          "maxDumpBytes": 10485760,
+          "includeRoutines": false,
+          "includeEvents": false
+        }
+      ]
+    }
+  }
+}

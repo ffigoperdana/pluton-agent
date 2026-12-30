@@ -1442,6 +1442,8 @@ module.exports = {
   acquireActivity,
   releaseActivity,
   durableWrite,
+  protectedPath,
+  copyApp,
   syncDirectory,
   syncFile,
   syncTree,

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "agentVersion": "0.9.1",
+  "agentVersion": "0.9.2",
   "baseRevision": "095088beeb3a10dc5fdda4f55db07fa4d17240be",
   "extractionManifestSha256": "418785c9cdf1d3986b19b5671e30a612b7ac791f63b1201f136a274e66fb3404",
   "changes": [
@@ -19,14 +19,14 @@
     {
       "file": "agent/src/backupLifecycle.test.ts",
       "extractedSha256": "609e33563eaba5a2d07eddd16655661a8e0aa54a232c7700dcb79864ea5af28a",
-      "sha256": "d52f411eb4c5dd81b9cdcb6eb4baecc4a8f474f3a9f2e02fb188a15f72b45178",
-      "reason": "S3 repository stage 1 (Agent 0.8.0): BACKUP_FILESYSTEM payload version 5 with sealed secrets (HKDF-SHA256 and AES-256-GCM bound to the command ID and lease token), S3 option allowlist, operator storage CA, S3 access and empty-target checks and closed S3 failure classification; payload versions 1 to 4 unchanged."
+      "sha256": "2d287f8061c7319abfc6c14911aac8510f65fa0d3e6f4a217c5f4ba33944b7e6",
+      "reason": "S3 repository stage 1 (Agent 0.8.0): BACKUP_FILESYSTEM payload version 5 with sealed secrets (HKDF-SHA256 and AES-256-GCM bound to the command ID and lease token), S3 option allowlist, operator storage CA, S3 access and empty-target checks and closed S3 failure classification; payload versions 1 to 4 unchanged. Agent 0.9.2: PostgreSQL 9.3 to 9.6 client directories are found after every two-digit version, MySQL clients before 5.6 are not given the GTID option they refuse, and a client that cannot verify the server identity is reported as client-incompatible; TLS policy and arguments for current clients are unchanged."
     },
     {
       "file": "agent/src/backupLifecycle.ts",
       "extractedSha256": "01a23e5a93d1cdc97f3bea6594e5076413dd87984f85b03d1dfe47b21fe2bcb8",
-      "sha256": "acd7e86bbe8324894f2f6f7bec68e595e2da7a77c62bdb6a758d383fb1b225cb",
-      "reason": "Semantic PR #53 port: bounded exact-lease status checks, closed diagnostics, native cancellation and paced best-effort progress, preserving standalone connection/TLS and void ACK contracts."
+      "sha256": "40ef144beb25d2756c3082cd69cb675727f66fa1e5a8204db3156677370a96f8",
+      "reason": "Semantic PR #53 port: bounded exact-lease status checks, closed diagnostics, native cancellation and paced best-effort progress, preserving standalone connection/TLS and void ACK contracts. Agent 0.9.2: PostgreSQL 9.3 to 9.6 client directories are found after every two-digit version, MySQL clients before 5.6 are not given the GTID option they refuse, and a client that cannot verify the server identity is reported as client-incompatible; TLS policy and arguments for current clients are unchanged."
     },
     {
       "file": "agent/src/client.test.ts",
@@ -103,26 +103,26 @@
     {
       "file": "agent/src/inventory.test.ts",
       "extractedSha256": "418e4e6d098f739ec21d24422bb12708045c8cc5db6dd42100d413b0e13cb797",
-      "sha256": "60b1073db90e4d87023531e8ac96a127321c428be1a56837e88ebc20c811e8f8",
-      "reason": "S3 repository stage 1 (Agent 0.8.0): BACKUP_FILESYSTEM payload version 5 with sealed secrets (HKDF-SHA256 and AES-256-GCM bound to the command ID and lease token), S3 option allowlist, operator storage CA, S3 access and empty-target checks and closed S3 failure classification; payload versions 1 to 4 unchanged. Agent 0.8.1: version only; no new inventory capability. Agent 0.9.0: RESTORE_FILESYSTEM payload version 1 restores one snapshot of the Agent's own managed repository into a new folder inside a host-approved restore root (root-owned /etc/pluton-agent/restore-roots.json bound to the Agent ID, managed by the local root-only restore-roots CLI): secrets sealed with the version 5 HKDF-SHA256/AES-256-GCM context, exact snapshot ID and plan/backup tags, no overlap with source roots, state or system trees, canonical 0700 root owned by the Agent account below root-owned ancestors, exclusive new <name>.partial folder, byte and inode precheck, restic restore --overwrite never --verify, database artifact SHA-256 check, rename only after success, cancellation and lease-bounded status as for backups; never overwrites, chowns or deletes restored data. Inventory advertises restoreFilesystemVersion 1, RESTORE_FILESYSTEM and the restoreAccess report only with root-owned private tools as an unprivileged Linux account. Agent 0.9.1: version only; no new inventory capability."
+      "sha256": "3c1447551d011d5ceb02e18a04c0492320dc1c1de9764461377d44409530e04b",
+      "reason": "S3 repository stage 1 (Agent 0.8.0): BACKUP_FILESYSTEM payload version 5 with sealed secrets (HKDF-SHA256 and AES-256-GCM bound to the command ID and lease token), S3 option allowlist, operator storage CA, S3 access and empty-target checks and closed S3 failure classification; payload versions 1 to 4 unchanged. Agent 0.8.1: version only; no new inventory capability. Agent 0.9.0: RESTORE_FILESYSTEM payload version 1 restores one snapshot of the Agent's own managed repository into a new folder inside a host-approved restore root (root-owned /etc/pluton-agent/restore-roots.json bound to the Agent ID, managed by the local root-only restore-roots CLI): secrets sealed with the version 5 HKDF-SHA256/AES-256-GCM context, exact snapshot ID and plan/backup tags, no overlap with source roots, state or system trees, canonical 0700 root owned by the Agent account below root-owned ancestors, exclusive new <name>.partial folder, byte and inode precheck, restic restore --overwrite never --verify, database artifact SHA-256 check, rename only after success, cancellation and lease-bounded status as for backups; never overwrites, chowns or deletes restored data. Inventory advertises restoreFilesystemVersion 1, RESTORE_FILESYSTEM and the restoreAccess report only with root-owned private tools as an unprivileged Linux account. Agent 0.9.1: version only; no new inventory capability. Agent 0.9.2: version only; no new inventory capability."
     },
     {
       "file": "agent/src/inventory.ts",
       "extractedSha256": "22d254eac93e3e5c5c38b184b08ebd9b9dc94d905fc5ac0e28eacc0b27529910",
-      "sha256": "3c8292403453b4d4fdc53b25993d25503eb46dbe6f3427573f6ed91656e7af20",
-      "reason": "Bounded relative source diagnostics with signed opt-in negotiation, closed OS categories, safe path redaction, failure preservation and separate private completion metadata; no permissions or trust boundary changes. S3 repository stage 1 (Agent 0.8.0): BACKUP_FILESYSTEM payload version 5 with sealed secrets (HKDF-SHA256 and AES-256-GCM bound to the command ID and lease token), S3 option allowlist, operator storage CA, S3 access and empty-target checks and closed S3 failure classification; payload versions 1 to 4 unchanged. Agent 0.8.1: version only; no new inventory capability. Agent 0.9.0: RESTORE_FILESYSTEM payload version 1 restores one snapshot of the Agent's own managed repository into a new folder inside a host-approved restore root (root-owned /etc/pluton-agent/restore-roots.json bound to the Agent ID, managed by the local root-only restore-roots CLI): secrets sealed with the version 5 HKDF-SHA256/AES-256-GCM context, exact snapshot ID and plan/backup tags, no overlap with source roots, state or system trees, canonical 0700 root owned by the Agent account below root-owned ancestors, exclusive new <name>.partial folder, byte and inode precheck, restic restore --overwrite never --verify, database artifact SHA-256 check, rename only after success, cancellation and lease-bounded status as for backups; never overwrites, chowns or deletes restored data. Inventory advertises restoreFilesystemVersion 1, RESTORE_FILESYSTEM and the restoreAccess report only with root-owned private tools as an unprivileged Linux account. Agent 0.9.1: version only; no new inventory capability."
+      "sha256": "ab00c77560ab74609c75334be29f39ae64dd1464af03e7421cc5fb82fda741b7",
+      "reason": "Bounded relative source diagnostics with signed opt-in negotiation, closed OS categories, safe path redaction, failure preservation and separate private completion metadata; no permissions or trust boundary changes. S3 repository stage 1 (Agent 0.8.0): BACKUP_FILESYSTEM payload version 5 with sealed secrets (HKDF-SHA256 and AES-256-GCM bound to the command ID and lease token), S3 option allowlist, operator storage CA, S3 access and empty-target checks and closed S3 failure classification; payload versions 1 to 4 unchanged. Agent 0.8.1: version only; no new inventory capability. Agent 0.9.0: RESTORE_FILESYSTEM payload version 1 restores one snapshot of the Agent's own managed repository into a new folder inside a host-approved restore root (root-owned /etc/pluton-agent/restore-roots.json bound to the Agent ID, managed by the local root-only restore-roots CLI): secrets sealed with the version 5 HKDF-SHA256/AES-256-GCM context, exact snapshot ID and plan/backup tags, no overlap with source roots, state or system trees, canonical 0700 root owned by the Agent account below root-owned ancestors, exclusive new <name>.partial folder, byte and inode precheck, restic restore --overwrite never --verify, database artifact SHA-256 check, rename only after success, cancellation and lease-bounded status as for backups; never overwrites, chowns or deletes restored data. Inventory advertises restoreFilesystemVersion 1, RESTORE_FILESYSTEM and the restoreAccess report only with root-owned private tools as an unprivileged Linux account. Agent 0.9.1: version only; no new inventory capability. Agent 0.9.2: version only; no new inventory capability."
     },
     {
       "file": "agent/src/lifecyclePolicy.ts",
       "extractedSha256": "0722008050ee327e50afbc92ea6d9285e90a5befed4407c677ba087cf0f9cd75",
-      "sha256": "1cad0d522cbb94e7dd5caa910d9256a7893c4f77fdf9b6b26ac13ca757f0a5b0",
-      "reason": "Semantic PR #53 port: bounded exact-lease status checks, closed diagnostics, native cancellation and paced best-effort progress, preserving standalone connection/TLS and void ACK contracts."
+      "sha256": "c4b2a473de208f32d5bfc83797b02ab380f066e5b69bf8b8644e1205724c514b",
+      "reason": "Semantic PR #53 port: bounded exact-lease status checks, closed diagnostics, native cancellation and paced best-effort progress, preserving standalone connection/TLS and void ACK contracts. Agent 0.9.2: PostgreSQL 9.3 to 9.6 client directories are found after every two-digit version, MySQL clients before 5.6 are not given the GTID option they refuse, and a client that cannot verify the server identity is reported as client-incompatible; TLS policy and arguments for current clients are unchanged."
     },
     {
       "file": "agent/src/lifecycleProcess.ts",
       "extractedSha256": "4c5d2ef9c5390ebb6a6c3a3e8e17aee4ce90798f499d20e638f985900793f591",
-      "sha256": "4b1d1d0adb5670aa2c19fc1904687e3d91d5a1defcac90291048c8b8cc52e4cb",
-      "reason": "Semantic PR #53 port: bounded exact-lease status checks, closed diagnostics, native cancellation and paced best-effort progress, preserving standalone connection/TLS and void ACK contracts."
+      "sha256": "51ef9a71402e19194560c2d948278132d0f6c68442176242b07a60f61f7eadd8",
+      "reason": "Semantic PR #53 port: bounded exact-lease status checks, closed diagnostics, native cancellation and paced best-effort progress, preserving standalone connection/TLS and void ACK contracts. Agent 0.9.2: PostgreSQL 9.3 to 9.6 client directories are found after every two-digit version, MySQL clients before 5.6 are not given the GTID option they refuse, and a client that cannot verify the server identity is reported as client-incompatible; TLS policy and arguments for current clients are unchanged."
     },
     {
       "file": "agent/src/lifecycleTransport.test.ts",

@@ -173,7 +173,7 @@ export async function runLifecycleProcess(input: {
       if (code !== 0) {
         // Provider text is consumed only for closed classification, never logged/returned.
         const category =
-          /(?:server version mismatch|aborting because of server version|unsupported server version)/i.test(
+          /(?:server version mismatch|aborting because of server version|unsupported server version|unknown value to --ssl-mode|unknown variable 'ssl-mode)/i.test(
             stderr,
           )
             ? "client-incompatible"

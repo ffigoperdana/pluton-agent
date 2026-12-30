@@ -7,6 +7,7 @@
 | Ubuntu Server 22.04 LTS x86_64 | TESTED: fresh install and complete container regression suite; [results](UBUNTU_VALIDATION.md) | Native boot/reboot/cgroup enforcement pending |
 | Ubuntu Server 24.04 LTS x86_64 | TESTED: pinned 24.04.5 container userland, fresh install and complete suite | Full native support pending [booted VM acceptance](NATIVE_SYSTEMD_ACCEPTANCE.md), including exact 24.04.5 Server image |
 | Debian 13 (trixie) x86_64 | TESTED: pinned debian:13 container userland, fresh install and complete suite; [results](DEBIAN_VALIDATION.md) | Native VM and Proxmox LXC acceptance pending |
+| Ubuntu Server 14.04 LTS x86_64, Upstart | Standard installer refuses. Separate [prebuilt package](UBUNTU_1404.md): complete Agent suite and life cycle | Booted QEMU virtual machines only; acceptance on a cloned host pending |
 | Other Ubuntu or Debian releases / derivatives | Unsupported; fresh installer refuses | No claim |
 | ARM64 / other architectures / non-systemd / cgroup v1 | Unsupported | No claim |
 
@@ -21,11 +22,12 @@ The initial extraction preserved the 36 Agent TypeScript source files from the
 Pluton Server commit in `contracts/extraction-source.json`. Subsequent independent
 [HTTPS/enrollment changes](NETWORK_ENROLLMENT.md) use the explicit hash delta
 `contracts/standalone-source-v1.json`; original extraction hashes and server
-golden vectors remain unchanged. The current Agent advertises 0.9.1; original
+golden vectors remain unchanged. The current Agent advertises 0.9.2; original
 0.7.0 HMAC/exclusion vectors remain authoritative and the 0.8.0 S3 vectors are
 additive (see the S3 section below). 0.8.1 adds no capability and no vector (see
-the 0.8.1 section below); 0.9.0 adds the Agent host restore capability, and 0.9.1
-only adds local journal detail (see the last two sections).
+the 0.8.1 section below); 0.9.0 adds the Agent host restore capability, 0.9.1 only
+adds local journal detail and 0.9.2 only widens database client support (see the
+last three sections).
 The server need not import this repository to run its production backend.
 
 The [post-dump reliability port](POST_DUMP_BACKUP_RELIABILITY_PORT_REPORT.md)
@@ -204,3 +206,20 @@ A server with the 0.9.0 inventory schema accepts the 0.9.1 heartbeat. Only new
 installations pinned to 0.9.1 need a server that lists `0.9.1` among its supported
 install versions; existing Agents upgrade with the standalone upgrader as before.
 Rolling back to 0.9.0 only removes the extra journal detail.
+
+## Older database clients (Agent 0.9.2)
+
+Agent 0.9.2 changes no wire field, capability, payload or failure code. It only
+widens which installed dump clients work, mainly for hosts such as Ubuntu 14.04:
+
+- PostgreSQL client packages 9.3 to 9.6 (`/usr/lib/postgresql/9.3/bin`) are found.
+  Two-digit versions are still preferred, newest first. `pg_dump` before 9.3 has no
+  `--dbname` option and stays undetected.
+- MySQL clients before 5.6 have no GTIDs and refuse `--set-gtid-purged=OFF`, so the
+  option is left out for them. MySQL 5.6 and later receive the same arguments as before.
+- A MySQL 5.5 client cannot verify the server's identity. A plan with verified TLS
+  still fails, now as `database-client-incompatible`; the Agent never falls back to
+  weaker TLS.
+
+A server with the 0.9.0 inventory schema accepts the 0.9.2 heartbeat. Rolling back
+to 0.9.1 only removes the client support above.
